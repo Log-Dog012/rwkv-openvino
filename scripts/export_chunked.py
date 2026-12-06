@@ -127,7 +127,7 @@ class GgufSource:
         gg = {"w1": "w1", "w2": "w2", "a1": "a1", "a2": "a2", "g1": "g1", "g2": "g2",
               "v1": "v1", "v2": "v2", "w0": "w0", "a0": "a0", "k_a": "k_a", "k_k": "k_k",
               "v0": "v0", "r_k": "r_k"}[name]
-        # 修复：v1/v2 用参考 pth 的正确 rank-64 值覆盖 GGUF 的坏 rank-96 张量
+        # 可选对照覆盖；标准 GGUF 导出无需替换 v1/v2。
         if name in ("v1", "v2") and self.repair_pth is not None:
             return self._repair_v(i, name)
         arr = self._dq(b + f"time_mix_{gg}.weight")
@@ -327,7 +327,7 @@ if __name__ == "__main__":
     A.add_argument("--outdir", default="models")
     A.add_argument("--n", type=int, default=16)
     A.add_argument("--dtype", default="fp16")
-    A.add_argument("--repair-v12", default=None, help="参考 pth，用其正确 rank-64 的 v1/v2 覆盖 GGUF 坏张量")
+    A.add_argument("--repair-v12", default=None, help="可选参考 PTH，用于对照覆盖 v1/v2；正常转换无需此选项")
     A.add_argument("--start", type=int, default=0, help="分层导出起始层（含），跨 120s 限制分批")
     A.add_argument("--end", type=int, default=None, help="分层导出结束层（不含）")
     A.add_argument("--no-gen", action="store_true", help="仅导出 IR，不跑生成")
