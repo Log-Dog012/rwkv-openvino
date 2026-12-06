@@ -3,7 +3,7 @@
 # 用法: bash scripts/fetch_rwkv7.sh <size>     size ∈ 0.1b 0.4b 1.5b 2.9b 7.2b 13.3b
 set -u
 SIZE="${1:-0.1b}"
-ROOT=/workspace/rwkv-openvino
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 URL="https://modelscope.cn/models/Blink_DL/rwkv7-g1/resolve/master/rwkv7-g1i-${SIZE}-20260805-ctx16384.pth"
 # 0.1b / 0.4b 是 g1d 旧命名
 if [ "$SIZE" = "0.1b" ]; then URL="https://modelscope.cn/models/Blink_DL/rwkv7-g1/resolve/master/rwkv7-g1d-0.1b-20260129-ctx8192.pth"; fi
