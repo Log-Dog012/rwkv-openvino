@@ -55,9 +55,9 @@ class PthSource:
 class GgufSource:
     """gguf 源：逐层反量化（内存恒定）。
 
-    repair_pth: 可选参考 pth（bf16, mmap 懒加载）。shoumenchougou 的 RWKV7-G1i GGUF
-    中 time_mix_v1/v2 被错写成 rank 96（与 a/w 混秩混淆）且值为垃圾；官方 pth 的
-    v1/v2 为 rank 64 且语义正确。设为该 pth 后，get() 对 v1/v2 返回参考 pth 的值。
+    repair_pth: 可选参考 pth（bf16, mmap 懒加载），仅用于对照时覆盖 v1/v2。
+    首层 GGUF 中的 v1/v2 是不参与该层计算的占位值；后续层的 v1/v2 已与对应 PTH 核对，
+    正常转换无需覆盖这些张量。
     """
     def __init__(self, path, dtype, repair_pth=None):
         import gguf
@@ -115,10 +115,10 @@ class GgufSource:
         if rest.startswith("ffn.x_k"):
             return self._to(self._dq(b + "channel_mix_lerp_k.weight"))
         name = rest.split(".")[1] if "." in rest else rest  # w1 / key / key.weight
-        # 方阵 att.{key,value,receptance,output}.weight（GGUF 同朝向，不转置）
+        # GGUF 方阵保留 PTH 原始布局；与当前 x @ W 的权重方向一致，需要转置。
         if rest in ("att.key.weight", "att.value.weight", "att.receptance.weight", "att.output.weight"):
             gg = rest.split(".")[1]
-            return self._to(self._dq(b + f"time_mix_{gg}.weight"))
+            return self._to(self._dq(b + f"time_mix_{gg}.weight").T)
         # FFN 方阵 ffn.{key,value}.weight（GGUF 存转置，需 .T）
         if rest in ("ffn.key.weight", "ffn.value.weight"):
             gg = "key" if rest.startswith("ffn.key") else "value"
