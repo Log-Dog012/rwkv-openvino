@@ -5,7 +5,7 @@
 本脚本用 gguf 包逐张量反量化 + 自定义映射，把 GGUF 权重注入我们已验证 bit-exact 的
 x070 单步模型，再走成熟的 export 路径出 IR。
 
-实测映射规则（rwkv7-g1i-1.5b-Q4_K_M vs 官方 pth，corr=1.0 精确验证）：
+映射规则已用 rwkv7-g1i-1.5b-Q4_K_M 与对应 PTH 做对照；首层 v1/v2 为不参与计算的占位张量：
   GGUF 张量                       -> 我们的权重（z 为官方 loader 后处理格式）
   token_embd.weight (V,C)          -> emb.weight (V,C) 原样（build 时做 ln0 预归一）
   output.weight (V,C)              -> head.weight 转置 (C,V)
@@ -14,14 +14,13 @@ x070 单步模型，再走成熟的 export 路径出 IR。
   blk.i.time_mix_lerp_fused (6,C)  -> att.x_r/x_w/x_k/x_v/x_a/x_g（顺序即此）
   blk.i.channel_mix_key (4C,C)     -> ffn.key.weight 转置 (C,4C)
   blk.i.channel_mix_value (C,4C)   -> ffn.value.weight 转置 (4C,C)
-  blk.i.time_mix_{key,value,receptance,output} (C,C) -> att.* 原样（方阵）
+  blk.i.time_mix_{key,value,receptance,output} (C,C) -> att.* 转置（用于匹配前向 x @ W）
   blk.i.time_mix_{w1,a1,g1,v1} (rank,C) -> att.* 转置 (C,rank)
   blk.i.time_mix_{w2,a2,g2,v2} (C,rank) -> att.* 转置 (rank,C)
   blk.i.time_mix_{w0,a0,k_a,k_k,v0,r_k} (C,) -> att.* 原样
 
-已知缺陷（shoumenchougou GGUF 转换 bug）：time_mix_v1/v2 实际存的是 a1/a2 的值
-（rank 96 而非官方 v 混合 rank 64）。本脚本忠实还原 GGUF 编码的语义（v1=GGUF_v1），
-即与 llama.cpp 运行时行为一致；如需精确等于官方模型需从 pth 取 v1/v2。
+首层的 time_mix_v1/v2 是占位张量：转换时取到的值与 a1/a2 相同且 rank 为 96，但该层不使用 v1/v2。
+后续层的 v1/v2 已与对应 PTH 核对。正常转换无需从 PTH 替换 v1/v2；可选覆盖功能仅保留作对照用途。
 
 用法:
   python3 scripts/gguf_to_ov.py build   <model.gguf>  [--out z_gguf.pt] [--dtype fp16]
@@ -115,10 +114,9 @@ def build_state(reader, dtype):
 
 
 def repair_v12(z, ref_pth):
-    """GGUF 修复：shoumenchougou 的 RWKV7-G1i GGUF 中 time_mix_v1/v2 被错写成 rank 96
-    （与 a/w 混秩混淆），且值为垃圾；官方 pth 的 v1/v2 为 rank 64 且语义正确。
-    本函数从参考 pth（bf16，mmap 懒加载，只取 v1/v2 两键）覆盖 GGUF 构建的 z。
-    返回修复层数。"""
+    """可选对照：用参考 PTH 的 v1/v2 覆盖 GGUF 映射结果。
+    标准转换不需要这一步；首层的 v1/v2 是占位值，后续层已核对为有效权重。
+    返回覆盖的层数。"""
     raw = torch.load(ref_pth, map_location="cpu", mmap=True)
     n_layers = max(int(k.split(".")[1]) for k in z if k.startswith("blocks.")) + 1
     n = 0
@@ -138,7 +136,7 @@ def main():
 
     p_build = sub.add_parser("build")
     p_build.add_argument("gguf"); p_build.add_argument("--out", default="temp/z_gguf.pt"); p_build.add_argument("--dtype", default="fp16")
-    p_build.add_argument("--repair-v12", default=None, help="参考 pth，用其正确 rank-64 的 v1/v2 覆盖 GGUF 坏张量")
+    p_build.add_argument("--repair-v12", default=None, help="可选参考 PTH，用于对照覆盖 v1/v2；正常转换无需此选项")
 
     p_check = sub.add_parser("check")
     p_check.add_argument("gguf"); p_check.add_argument("ref_pth"); p_check.add_argument("--prompt", default="The Eiffel Tower is located in the city of")
