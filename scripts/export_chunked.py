@@ -55,9 +55,9 @@ class PthSource:
 class GgufSource:
     """gguf 源：逐层反量化（内存恒定）。
 
-    repair_pth: 可选参考 pth（bf16, mmap 懒加载）。shoumenchougou 的 RWKV7-G1i GGUF
-    中 time_mix_v1/v2 被错写成 rank 96（与 a/w 混秩混淆）且值为垃圾；官方 pth 的
-    v1/v2 为 rank 64 且语义正确。设为该 pth 后，get() 对 v1/v2 返回参考 pth 的值。
+    repair_pth: 可选参考 pth（bf16, mmap 懒加载），仅用于对照时覆盖 v1/v2。
+    首层 GGUF 中的 v1/v2 是不参与该层计算的占位值；后续层的 v1/v2 已与对应 PTH 核对，
+    正常转换无需覆盖这些张量。
     """
     def __init__(self, path, dtype, repair_pth=None):
         import gguf
@@ -115,10 +115,10 @@ class GgufSource:
         if rest.startswith("ffn.x_k"):
             return self._to(self._dq(b + "channel_mix_lerp_k.weight"))
         name = rest.split(".")[1] if "." in rest else rest  # w1 / key / key.weight
-        # 方阵 att.{key,value,receptance,output}.weight（GGUF 同朝向，不转置）
+        # GGUF 方阵保留 PTH 原始布局；与当前 x @ W 的权重方向一致，需要转置。
         if rest in ("att.key.weight", "att.value.weight", "att.receptance.weight", "att.output.weight"):
             gg = rest.split(".")[1]
-            return self._to(self._dq(b + f"time_mix_{gg}.weight"))
+            return self._to(self._dq(b + f"time_mix_{gg}.weight").T)
         # FFN 方阵 ffn.{key,value}.weight（GGUF 存转置，需 .T）
         if rest in ("ffn.key.weight", "ffn.value.weight"):
             gg = "key" if rest.startswith("ffn.key") else "value"
@@ -127,7 +127,7 @@ class GgufSource:
         gg = {"w1": "w1", "w2": "w2", "a1": "a1", "a2": "a2", "g1": "g1", "g2": "g2",
               "v1": "v1", "v2": "v2", "w0": "w0", "a0": "a0", "k_a": "k_a", "k_k": "k_k",
               "v0": "v0", "r_k": "r_k"}[name]
-        # 修复：v1/v2 用参考 pth 的正确 rank-64 值覆盖 GGUF 的坏 rank-96 张量
+        # 可选对照覆盖；标准 GGUF 导出无需替换 v1/v2。
         if name in ("v1", "v2") and self.repair_pth is not None:
             return self._repair_v(i, name)
         arr = self._dq(b + f"time_mix_{gg}.weight")
@@ -327,7 +327,7 @@ if __name__ == "__main__":
     A.add_argument("--outdir", default="models")
     A.add_argument("--n", type=int, default=16)
     A.add_argument("--dtype", default="fp16")
-    A.add_argument("--repair-v12", default=None, help="参考 pth，用其正确 rank-64 的 v1/v2 覆盖 GGUF 坏张量")
+    A.add_argument("--repair-v12", default=None, help="可选参考 PTH，用于对照覆盖 v1/v2；正常转换无需此选项")
     A.add_argument("--start", type=int, default=0, help="分层导出起始层（含），跨 120s 限制分批")
     A.add_argument("--end", type=int, default=None, help="分层导出结束层（不含）")
     A.add_argument("--no-gen", action="store_true", help="仅导出 IR，不跑生成")
