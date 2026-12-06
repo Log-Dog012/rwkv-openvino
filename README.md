@@ -9,7 +9,7 @@
 
 ## 环境准备
 
-建议使用 Python 3.11 和独立虚拟环境。依赖版本见 `requirements.txt`，其中包括 OpenVINO、PyTorch、NNCF 和 NumPy；处理 GGUF 还需要 `gguf`。
+建议使用 Python 3.11 和独立虚拟环境。依赖版本见 `requirements.txt`，其中包括 OpenVINO、PyTorch、NNCF 和 NumPy；处理 GGUF 还需要安装 `gguf`（`python -m pip install gguf`）。
 
 ```bash
 python -m venv .venv
